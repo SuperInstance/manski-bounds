@@ -93,6 +93,22 @@ difference (70) does not estimate it.
 - Bounds are only as meaningful as the outcome support: an
   unbounded outcome gives unbounded worst-case bounds, correctly.
 
+## Not this? Look next
+
+- Need a point estimate under identifying assumptions (regression, IV)? This crate returns the interval the data identify and prices assumptions by width; it will not collapse bounds to a point for convenience.
+- Need sequential/anytime inference? [anytime-valid](https://github.com/SuperInstance/anytime-valid). Inputs here are population quantities; sampling error only via `imbens_manski_ci` with caller-supplied SEs.
+- No Balke–Pearl IV sharp bounds, no covariate conditioning — LP-solver territory, stated not faked. Unbounded outcome ⇒ unbounded worst-case bounds, correctly.
+
+## Goes with
+
+Recipe: missing-data/ATE problem → `ate_worst_case` bounds → `assumption_price_table` shows width bought by MTR/MTS → decide if an assumption is worth it → report bounds, not a point. Pair with [discrete-bayes-rs](https://github.com/SuperInstance/discrete-bayes-rs) only if priors over the unidentified region are explicitly wanted, labelled as such.
+
+## Help improve / expand
+
+- Balke–Pearl IV bounds via a small exact LP: state sharpness claim and test against known examples.
+- Bound SE estimation from microdata: document estimator; CI coverage simulation required.
+- Inputs where bounds exclude a feasible DGP's true value falsify sharpness — submit them.
+
 ## Where this fits
 
 The identification member of the certificate-and-honesty family:
