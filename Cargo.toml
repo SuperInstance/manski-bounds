@@ -1,0 +1,17 @@
+[package]
+name = "manski-bounds"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SuperInstance/manski-bounds"
+description = "Partial identification: Manski worst-case, monotone-response and monotone-selection bounds, sensitivity sweeps and breakdown points"
+homepage = "https://crates.io/crates/manski-bounds"
+documentation = "https://docs.rs/manski-bounds"
+readme = "README.md"
+keywords = ["causal", "bounds", "identification", "manski", "econometrics"]
+categories = ["mathematics", "science", "algorithms"]
+
+[dependencies]
+
+[profile.release]
+overflow-checks = true
