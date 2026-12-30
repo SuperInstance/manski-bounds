@@ -55,13 +55,21 @@ at any sample size. That sentence is the reason this crate exists.
   caps the ATE at the naive difference, which becomes an upper
   bound rather than an estimate.
 - `ate_mtr_mts` — the Manski–Pepper combination, here `[0, 15]`.
+- `ate_mtr_mts_checked` — the same assumption set, but a *jointly
+  refuted* pair (MTR ∩ MTS = ∅, the joint LP infeasible) is reported
+  as `Refuted` instead of being swallowed as a worst-case interval.
 - `assumption_price_table` — all four side by side with width
   bought per assumption. Read it as a menu: each assumption is a
   purchase; this is the receipt.
-- `ate_sensitivity` / `breakdown_bias` — ATE interval as a function
-  of allowed selection bias, and the bias magnitude at which the
-  sign conclusion dies. "No selection on unobservables" becomes the
-  end of a dial, not a default.
+- `ate_sensitivity_bounded` / `breakdown_bias` — ATE interval as a
+  function of allowed selection bias, intersected with the outcome
+  support so no row can report an impossible ATE (on a binary
+  outcome every row stays inside `[-1, 1]`), and the bias magnitude
+  at which the sign conclusion dies. "No selection on unobservables"
+  becomes the end of a dial, not a default. `ate_sensitivity` remains
+  the raw bias-model band — its signature carries no support, so it
+  cannot be clamped: use it when the outcome range is unknown, not
+  when it is known.
 - `imbens_manski_ci` — sampling uncertainty layered on top of
   identification uncertainty (Imbens–Manski), covering the
   identified set rather than pretending it is a point.
@@ -71,6 +79,13 @@ Unidentified`. Code that wants a number must say what it does with
 the other two cases. Intersecting bounds from incompatible
 assumptions returns `None` — joint refutation is information.
 
+One convention worth knowing: the ATE estimators classify against
+`2·(y_hi − y_lo)`, the width of the trivial ATE range
+`[y_lo − y_hi, y_hi − y_lo]`, so an identified ATE bound is always
+`Point` or `Bounded`. `Unidentified` is the arm of the single-mean
+estimators; from an ATE estimator it means "refuted, worst case
+reported instead". `ate_mtr_mts_checked` tells the two apart.
+
 ## Validation
 
 Textbook identities are asserted exactly (worst-case width =
@@ -78,6 +93,12 @@ support width; MTR+MTS = `[0, naive]` in the example), and a
 constructed population with known ATE = 10 and selection bias 60
 checks that every valid bound contains the truth while the naive
 difference (70) does not estimate it.
+
+Named repro tests (`tests/ob06_findings.rs`) pin the outside-review
+findings: a support-clamped sensitivity sweep (no row can leave the
+binary range `[-1, 1]`), monotonic widening in the bias allowance,
+joint MTR+MTS refutation reported as refutation, and the
+2×-support-width classification convention for the ATE estimators.
 
 ## Honest limitations
 

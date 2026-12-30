@@ -140,6 +140,20 @@ impl Estimate {
     }
 }
 
+/// Classify an interval against the width of the trivial range the
+/// estimator can reach.
+///
+/// The ATE estimators classify against `2·(y_hi − y_lo)` — the width
+/// of the trivial ATE range `[y_lo − y_hi, y_hi − y_lo]` — so an
+/// identified ATE bound is always `Point` or `Bounded`, never
+/// `Unidentified`: the no-assumption worst-case ATE has width
+/// exactly one support width, half the trivial range. This 2×
+/// support-width convention is a documented contract, not an
+/// oversight. `Unidentified` is therefore the arm of the
+/// single-mean estimators (missing data); an ATE estimator's
+/// `Unidentified` arm means "the assumption set was refuted, the
+/// worst-case bounds are reported instead" (see
+/// [`ate_mtr_mts_checked`]).
 fn classify(b: Bounds, support_width: f64) -> Estimate {
     if b.width() <= 1e-12 {
         Estimate::Point(b.lo)
@@ -235,8 +249,9 @@ pub fn ate_mtr(
     match wc.intersect(&mtr) {
         Some(b) => classify(b, 2.0 * (y_hi - y_lo)),
         // Data refute MTR jointly with the support: report the
-        // worst-case bounds; callers can detect refutation via
-        // `assumptions_refuted` style intersection themselves.
+        // worst-case bounds. Callers that need the refutation itself
+        // intersect the assumption intervals themselves
+        // (`Bounds::intersect`) or use `ate_mtr_mts_checked`.
         None => Estimate::Unidentified(wc),
     }
 }
@@ -275,6 +290,13 @@ pub fn ate_mts(
 /// combination): `[0, m1 − m0]` intersected with worst case. Often
 /// the first assumption set that signs the effect — and the width
 /// table shows exactly which assumption did the signing.
+///
+/// When the data refute MTR and MTS *jointly* (the two identified
+/// sets do not overlap) this function cannot say so: it collapses
+/// the refutation into `Estimate::Unidentified(worst case)`, which
+/// reads like "nothing is known" rather than "these two assumptions
+/// cannot both hold". Use [`ate_mtr_mts_checked`] for the
+/// refutation as a first-class result.
 pub fn ate_mtr_mts(
     mean_treated: f64,
     mean_untreated: f64,
@@ -289,6 +311,83 @@ pub fn ate_mtr_mts(
         None => Estimate::Unidentified(
             ate_worst_case(mean_treated, mean_untreated, p_treated, y_lo, y_hi).bounds(),
         ),
+    }
+}
+
+/// The outcome of a joint assumption check: either the assumptions
+/// agree with the data and deliver bounds, or the data refute them
+/// jointly — an empty intersection, which is information rather than
+/// an error to paper over.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AssumptionCheck {
+    /// The assumptions are jointly consistent with the data.
+    Identified(Estimate),
+    /// The assumptions are jointly refuted: the identified sets under
+    /// MTR and under MTS do not overlap (the joint LP is infeasible).
+    Refuted {
+        /// Bounds under monotone treatment response alone.
+        mtr: Bounds,
+        /// Bounds under monotone treatment selection alone.
+        mts: Bounds,
+    },
+}
+
+impl AssumptionCheck {
+    /// True when the data refute the assumption set jointly.
+    pub fn is_refuted(&self) -> bool {
+        matches!(self, AssumptionCheck::Refuted { .. })
+    }
+    /// The identified bounds, or `None` when the assumptions are
+    /// jointly refuted.
+    pub fn bounds(&self) -> Option<Bounds> {
+        match self {
+            AssumptionCheck::Identified(e) => Some(e.bounds()),
+            AssumptionCheck::Refuted { .. } => None,
+        }
+    }
+}
+
+/// ATE bounds under MTR + MTS with joint refutation reported as
+/// refutation instead of a fallback interval.
+///
+/// Each assumption is intersected with the worst-case bounds; if the
+/// two identified sets do not overlap, the data refute MTR and MTS
+/// *jointly* — the closed-form joint LP is infeasible — and the
+/// result is [`AssumptionCheck::Refuted`], carrying each assumption's
+/// own interval so the conflict is visible.
+///
+/// The legacy [`ate_mtr_mts`] cannot say this: it reports the
+/// worst-case bounds instead, which reads like "nothing is known"
+/// where the truth is "these two assumptions cannot both hold".
+pub fn ate_mtr_mts_checked(
+    mean_treated: f64,
+    mean_untreated: f64,
+    p_treated: f64,
+    y_lo: f64,
+    y_hi: f64,
+) -> AssumptionCheck {
+    let wc = ate_worst_case(mean_treated, mean_untreated, p_treated, y_lo, y_hi).bounds();
+    let p = p_treated;
+    let mtr = Bounds {
+        lo: 0.0,
+        hi: p * (mean_treated - y_lo) + (1.0 - p) * (y_hi - mean_untreated),
+    };
+    let mts = Bounds {
+        lo: p * (mean_treated - y_hi) + (1.0 - p) * (y_lo - mean_untreated),
+        hi: mean_treated - mean_untreated,
+    };
+    let mtr_set = mtr.intersect(&wc);
+    let mts_set = mts.intersect(&wc);
+    let joint = match (mtr_set, mts_set) {
+        (Some(a), Some(b)) => a.intersect(&b),
+        _ => None,
+    };
+    match joint {
+        Some(x) => AssumptionCheck::Identified(classify(x, 2.0 * (y_hi - y_lo))),
+        None => AssumptionCheck::Refuted {
+            mtr: mtr_set.unwrap_or(mtr),
+            mts: mts_set.unwrap_or(mts),
+        },
     }
 }
 
@@ -343,6 +442,13 @@ pub fn assumption_price_table(
 /// sweep of deltas. At `delta = 0` this is the point-identifying
 /// assumption "no selection on unobservables", shown as the end of
 /// a dial rather than a default.
+///
+/// This is the bias model alone: the band is **not** intersected with
+/// the outcome support, because this signature carries no support.
+/// On a binary outcome it can therefore leave the ATE's logical range
+/// (a naive difference of `+0.2576` at `delta = 0.75` gives
+/// `+1.0076`). Use [`ate_sensitivity_bounded`] for a sweep whose
+/// rows respect the outcome support.
 pub fn ate_sensitivity(
     mean_treated: f64,
     mean_untreated: f64,
@@ -359,6 +465,42 @@ pub fn ate_sensitivity(
                     hi: naive + d.abs(),
                 },
             )
+        })
+        .collect()
+}
+
+/// Sensitivity sweep intersected with the outcome support: every row
+/// is the bias-model band `naive ± delta` intersected with the
+/// assumption-free ATE bounds (`ate_worst_case`).
+///
+/// The intersection is what makes the rows honest. The worst-case
+/// ATE interval has width exactly `y_hi − y_lo` and lies inside the
+/// trivial ATE range `[y_lo − y_hi, y_hi − y_lo]`, so each row of
+/// this sweep is a set of values the data *and* the support actually
+/// allow: on a binary outcome every row stays inside `[-1, 1]`.
+/// Rows widen monotonically with `delta` and never escape the
+/// support.
+pub fn ate_sensitivity_bounded(
+    mean_treated: f64,
+    mean_untreated: f64,
+    p_treated: f64,
+    y_lo: f64,
+    y_hi: f64,
+    deltas: &[f64],
+) -> Vec<(f64, Bounds)> {
+    let naive = mean_treated - mean_untreated;
+    let wc = ate_worst_case(mean_treated, mean_untreated, p_treated, y_lo, y_hi).bounds();
+    deltas
+        .iter()
+        .map(|&d| {
+            let raw = Bounds {
+                lo: naive - d.abs(),
+                hi: naive + d.abs(),
+            };
+            // The naive difference lies in the worst-case interval, so
+            // the intersection is non-empty for consistent inputs; the
+            // fallback keeps the row valid for inconsistent ones.
+            (d, raw.intersect(&wc).unwrap_or(wc))
         })
         .collect()
 }

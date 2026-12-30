@@ -1,6 +1,6 @@
 //! A voluntary training programme: what do the data actually say,
 //! assumption by assumption?
-use manski_bounds::{assumption_price_table, ate_sensitivity, breakdown_bias};
+use manski_bounds::{assumption_price_table, ate_sensitivity_bounded, breakdown_bias};
 
 fn main() {
     // Earnings (thousands, support [0,100]); 40% enrol;
@@ -20,8 +20,9 @@ fn main() {
         "\nbreakdown selection bias: {:.1} (bias this large explains the naive gap away)",
         breakdown_bias(m1, m0)
     );
-    println!("\nsensitivity sweep:");
-    for (delta, b) in ate_sensitivity(m1, m0, &[0.0, 5.0, 10.0, 15.0, 25.0]) {
+    println!("\nsensitivity sweep (intersected with the outcome support):");
+    for (delta, b) in ate_sensitivity_bounded(m1, m0, p, 0.0, 100.0, &[0.0, 5.0, 10.0, 15.0, 25.0])
+    {
         println!(
             "  |bias| <= {delta:>5.1}  ATE in {b}  sign identified: {}",
             b.sign_identified()
